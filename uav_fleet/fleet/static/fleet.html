@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>UAV Fleet Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1318; --panel:#171d25; --line:#2a3340; --txt:#e6ebf2; --mut:#8b97a8; --acc:#4da3ff;
+          --idle:#2b3442; --busy:#d9a521; --ok:#2faa6a; --fail:#d6504a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.4 system-ui,"Segoe UI",sans-serif; height:100vh;
+         display:grid; grid-template-columns: minmax(0,1.5fr) minmax(360px,1fr); gap:12px; padding:12px; }
+  .col { display:flex; flex-direction:column; gap:12px; min-height:0; min-width:0; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  h2 { margin:0 0 8px; font-size:13px; font-weight:600; color:var(--mut); text-transform:uppercase; letter-spacing:.05em; }
+  button, input { font:inherit; color:var(--txt); background:#222b37; border:1px solid var(--line); border-radius:6px; padding:5px 10px; }
+  button { cursor:pointer; } button:hover { border-color:var(--acc); }
+  button.primary { background:var(--acc); color:#06121f; border-color:var(--acc); font-weight:600; }
+  input { outline:none; } input:focus { border-color:var(--acc); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; min-width:0; }
+  #grid { display:grid; grid-template-columns:repeat(10,1fr); gap:4px; }
+  .tile { background:var(--idle); border:2px solid transparent; border-radius:6px; padding:3px 2px; text-align:center; cursor:pointer;
+          user-select:none; min-height:44px; overflow:hidden; }
+  .tile b { display:block; font-size:13px; } .tile span { display:block; font-size:10px; opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile.busy { background:var(--busy); color:#201600; }
+  .tile.air { background:#2f7fd6; color:#fff; animation:pulse 1.2s infinite; }
+  .tile.ok { background:var(--ok); color:#04170d; } .tile.fail { background:var(--fail); color:#fff; }
+  .tile.sel { border-color:#fff; box-shadow:0 0 0 1px var(--acc); }
+  .tile.dim { opacity:.25; }
+  @keyframes pulse { 50% { opacity:.65; } }
+  .legend { display:flex; gap:12px; font-size:12px; color:var(--mut); } .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:4px; }
+  #detail .kv { color:var(--mut); font-size:13px; } #detail code { color:var(--txt); }
+  .chip { display:inline-block; background:#223044; border:1px solid var(--line); border-radius:12px; padding:1px 9px; margin:2px 4px 2px 0; font-size:12px; }
+  #groups .g { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); }
+  #chat { flex:1; display:flex; flex-direction:column; min-height:0; }
+  #msgs { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .m { max-width:92%; padding:8px 11px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; }
+  .m.user { align-self:flex-end; background:#1e4a7a; } .m.assistant { align-self:flex-start; background:#222b37; }
+  #mic.rec { background:var(--fail); border-color:var(--fail); animation:pulse 1s infinite; }
+  .hint { color:var(--mut); font-size:12px; }
+  .ex { cursor:pointer; color:var(--acc); font-size:12px; margin-right:10px; white-space:nowrap; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; z-index:9; }
+  #modal .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; width:min(760px,96vw); }
+  canvas { width:100%; background:#0b0f14; border-radius:8px; display:block; }
+  .seg button.on, #followBtn.on { background:var(--acc); color:#06121f; border-color:var(--acc); font-weight:600; }
+  #v3d { display:none; width:100%; height:560px; background:#0b0f14; border-radius:8px; overflow:hidden; }
+  #v3d canvas { width:100% !important; height:100% !important; border-radius:0; }
+  #tele { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:8px; margin-top:8px; }
+  .tcard { background:#1b232e; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .tgrid { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:2px 10px; font-size:12px; margin:6px 0; } .tgrid span { color:var(--mut); }
+  .g-ok { color:var(--ok); } .g-bad { color:var(--fail); }
+  .ph { font-size:11px; padding:1px 8px; border-radius:10px; background:#2b3442; } .ph-airborne { background:#2f7fd6; } .ph-waiting,.ph-computing { background:var(--busy); color:#201600; }
+  .ph-lost { background:var(--fail); } .ph-landed { background:var(--ok); color:#04170d; }
+  .bat { position:relative; height:16px; background:#2b3442; border-radius:8px; overflow:hidden; } .bat i { position:absolute; inset:0 auto 0 0; }
+  .bat span { position:absolute; inset:0; text-align:center; font-size:11px; line-height:16px; }
+  .planbtns { display:flex; gap:8px; margin-top:8px; }
+  .planbtns button:first-child { background:var(--ok); border-color:var(--ok); color:#04170d; font-weight:600; }
+  .planbtns button:last-child { background:var(--fail); border-color:var(--fail); }
+  #tabs { display:flex; gap:4px; overflow-x:auto; padding-bottom:4px; margin-bottom:6px; }
+  .tab { white-space:nowrap; max-width:180px; overflow:hidden; text-overflow:ellipsis; border-radius:8px 8px 0 0; background:#1b232e; }
+  .tab.on { background:var(--acc); color:#06121f; border-color:var(--acc); font-weight:600; }
+  .tab .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--busy); }
+  #hf.on { background:var(--ok); border-color:var(--ok); color:#04170d; font-weight:600; }
+  #hf.on.hear { box-shadow:0 0 0 3px #ffd23f88; } #hf.on.proc { background:var(--busy); border-color:var(--busy); }
+  #lvl { width:70px; height:8px; background:#2b3442; border-radius:4px; overflow:hidden; display:inline-block; vertical-align:middle; }
+  #lvl i { display:block; height:100%; width:0; background:var(--ok); transition:width .08s; }
+  .gbar { display:block; height:3px; border-radius:2px; margin:1px 4px 0; }
+  .gdot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:middle; }
+  #groups .g { flex-wrap:wrap; } #groups .gs { width:100%; font-size:12px; color:var(--mut); }
+  #groups button { padding:2px 8px; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="col" style="overflow-y:auto">
+  <div class="panel">
+    <div class="row" style="margin-bottom:6px"><h2 style="margin:0" class="grow">Воздушная обстановка</h2>
+      <span id="clock" class="hint"></span>
+      <span class="seg row" style="gap:0"><button id="b2d" class="on">2D</button><button id="b3d">3D</button></span>
+      <button id="followBtn" title="Камера и телеметрия за выделенными дронами">📍 Следить</button>
+      <button id="overBtn" title="Снять слежение">Общий вид</button></div>
+    <canvas id="air" width="900" height="900"></canvas>
+    <div id="v3d"></div>
+    <div id="missions" class="hint" style="margin-top:6px"></div>
+    <div id="tele"></div>
+  </div>
+  <div class="panel">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0">Флот <span id="count" class="hint"></span></h2>
+      <input id="search" class="grow" placeholder="Поиск: номер, имя, UID, группа">
+      <button id="selAll">Выделить все</button><button id="selNone">Снять</button>
+    </div>
+    <div id="grid"></div>
+    <div class="row" style="margin-top:8px; justify-content:space-between">
+      <div class="legend"><span><i style="background:var(--idle)"></i>свободен</span><span><i style="background:var(--busy)"></i>в расчёте</span>
+        <span><i style="background:var(--ok)"></i>долетел</span><span><i style="background:var(--fail)"></i>не долетел</span></div>
+      <span id="queue" class="hint"></span>
+    </div>
+  </div>
+  <div class="panel" id="detail"><h2>Дрон</h2><div class="hint">Выберите дрон в списке (клик — выделить, Shift — диапазон, двойной клик — карточка).</div></div>
+  <div class="panel">
+    <h2>Группы</h2>
+    <div class="row" style="margin-bottom:6px">
+      <input id="gname" class="grow" placeholder="Название группы"><button id="gcreate">Создать из выделенных</button>
+    </div>
+    <div id="groups"></div>
+  </div>
+</div>
+
+<div class="col">
+  <div class="panel" id="chat">
+    <div class="row" style="margin-bottom:6px"><h2 style="margin:0" class="grow">Диалог с флотом <span class="hint" id="llmflag"></span></h2>
+      <button id="newChat" title="Новый чат: свой контекст диалога, флот и группы общие">＋ Новый чат</button>
+      <button id="delChat" title="Удалить текущий чат">🗑 Удалить чат</button></div>
+    <div id="tabs"></div>
+    <div class="hint" id="selinfo" style="margin-bottom:4px"></div>
+    <div id="msgs"></div>
+    <div style="margin:8px 0 6px">
+      <span class="ex">помощь</span><span class="ex">создай группу из дронов 1-5</span><span class="ex">группа Альфа лети в точку 300 200</span><span class="ex">статус групп</span><span class="ex">новый чат</span>
+    </div>
+    <div class="row">
+      <button id="mic" title="Одна голосовая команда">🎤</button>
+      <input id="say" class="grow" placeholder="Команда текстом или голосом…" autocomplete="off">
+      <button class="primary" id="send">Отправить</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="hf" title="Микрофон слушает постоянно, фразы распознаёт Whisper, ответы озвучиваются">🎙 Голосовой режим</button>
+      <label class="hint" title="В голосовом режиме команды принимаются после слова «Борт» (и ещё 15 секунд диалога после ответа)"><input type="checkbox" id="kw" checked style="vertical-align:middle"> слово «Борт»</label>
+      <label class="hint"><input type="checkbox" id="tts" style="vertical-align:middle"> озвучивать ответы</label>
+      <span id="lvl"><i></i></span><span class="hint" id="micinfo"></span></div>
+  </div>
+</div>
+
+<div id="modal"><div class="box">
+  <div class="row" style="margin-bottom:8px"><b id="mtitle" class="grow"></b><button id="mclose">Закрыть</button></div>
+  <canvas id="cv" width="720" height="720"></canvas>
+  <div class="row" style="margin-top:8px">
+    <button id="mplay" class="primary">⏸</button><input id="mslide" type="range" min="0" max="1000" value="0" class="grow">
+    <select id="mspeed" style="background:#222b37;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px"><option>1</option><option>3</option><option selected>10</option><option>30</option></select>
+  </div>
+  <div id="minfo" class="hint" style="margin-top:6px"></div>
+  <div class="hint">жёлтая — истинная траектория, фиолетовая — где дрон «думал», что находится, красный круг — зона без GNSS</div>
+</div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let fleet = {drones: [], groups: {}, queue: {}}, sel = new Set(), lastClicked = null, cur = null;
+const OUT = {success:'долетел', crash:'разбился', landed_off_target:'сел мимо точки B', timeout:'не успел', error:'ошибка расчёта'};
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if (r.status === 401) { location.reload(); return {error: 'требуется вход'}; }
+  return r.json();
+}
+
+/* ---------- список дронов ---------- */
+function matches(d, q) {
+  if (!q) return true;
+  q = q.toLowerCase();
+  return String(d.slot) === q || d.name.toLowerCase().includes(q) || d.uid.toLowerCase().includes(q) ||
+         d.groups.some(g => g.toLowerCase().includes(q));
+}
+function renderGrid() {
+  const q = $('#search').value.trim(), g = $('#grid');
+  g.innerHTML = '';
+  for (const d of fleet.drones) {
+    const t = document.createElement('div');
+    const cls = {computing:'busy', waiting:'busy', airborne:'air', lost:'fail'}[d.phase] || d.status;
+    t.className = 'tile ' + cls + (sel.has(d.uid) ? ' sel' : '') + (matches(d, q) ? '' : ' dim');
+    const custom = d.name !== 'Дрон ' + d.slot;
+    t.innerHTML = `<b>${d.slot}</b><span>${custom ? esc(d.name) : '&nbsp;'}</span>` +
+      (d.groups.length ? `<u class="gbar" style="background:${gcol(d.groups[0])}"></u>` : '');
+    t.title = `${d.name}\n${d.uid}` + (d.groups.length ? `\nгруппы: ${d.groups.join(', ')}` : '') +
+              (d.last ? `\n${OUT[d.last.outcome] || d.last.outcome}` : '');
+    t.onclick = e => {
+      if (e.shiftKey && lastClicked) {
+        const a = Math.min(lastClicked, d.slot), b = Math.max(lastClicked, d.slot);
+        fleet.drones.filter(x => x.slot >= a && x.slot <= b).forEach(x => sel.add(x.uid));
+      } else if (sel.has(d.uid)) sel.delete(d.uid); else sel.add(d.uid);
+      lastClicked = d.slot; cur = d.uid; renderAll();
+    };
+    t.ondblclick = () => { cur = d.uid; renderDetail(); };
+    g.appendChild(t);
+  }
+  $('#count').textContent = `(${fleet.drones.length}, выделено ${sel.size})`;
+  $('#selinfo').textContent = sel.size ? `— адресат по умолчанию: выделенные (${sel.size})` : '';
+  const qs = fleet.queue || {};
+  $('#queue').textContent = qs.workers ? `расчётов в очереди/работе: ${qs.queued}, готово: ${qs.done}, процессов: ${qs.workers}` : '';
+}
+function renderDetail() {
+  const el = $('#detail');
+  const d = fleet.drones.find(x => x.uid === cur);
+  if (!d) return;
+  const la = d.last;
+  el.innerHTML = `<h2>Дрон №${d.slot}</h2>
+    <div class="row"><input id="dname" class="grow" value="${esc(d.name)}" maxlength="40"><button id="dsave">Переименовать</button></div>
+    <div class="kv" style="margin-top:6px">UID: <code>${d.uid}</code></div>
+    <div class="kv">Группы: ${d.groups.map(g => `<span class="chip">${esc(g)}</span>`).join('') || '—'}</div>
+    <div class="kv">Профиль: <code>${esc(JSON.stringify(d.profile))}</code></div>
+    <div class="kv">Последний полёт: ${la ? `<b style="color:${la.outcome === 'success' ? 'var(--ok)' : 'var(--fail)'}">${OUT[la.outcome] || la.outcome}</b> — ${esc(la.reason)}; ${la.flight_time.toFixed(0)} с` : 'не было'}</div>
+    <div class="row" style="margin-top:8px">${la && la.job_id ? '<button id="dplay">Воспроизвести полёт</button>' : ''}
+      ${la && la.outcome !== 'success' ? '<button id="dwhy">Почему не долетел?</button>' : ''}</div>
+    <div id="derr" style="color:var(--fail);margin-top:4px"></div>`;
+  $('#dsave').onclick = async () => {
+    const r = await api('/api/rename', {uid: d.uid, name: $('#dname').value});
+    if (r.error) $('#derr').textContent = r.error; else refresh();
+  };
+  if ($('#dplay')) $('#dplay').onclick = () => openReplay(la.job_id, `${d.name} (${d.uid})`);
+  if ($('#dwhy')) $('#dwhy').onclick = () => say(`почему не долетел дрон ${d.slot}`);
+}
+const GCOL = ['#4da3ff', '#ff8c42', '#9be564', '#d78bff', '#ff6b9d', '#7fffd4', '#ffd23f', '#ffa07a'];
+const gcol = n => GCOL[Math.max(0, Object.keys(fleet.groups).indexOf(n)) % GCOL.length];
+function renderGroups() {
+  const el = $('#groups'); el.innerHTML = '';
+  const names = Object.keys(fleet.groups), byUid = {}; fleet.drones.forEach(d => byUid[d.uid] = d);
+  if (!names.length) el.innerHTML = '<div class="hint">Групп пока нет. Выделите дроны, введите название и нажмите «Создать» либо скажите: «создай группу Альфа из дронов 1-5».</div>';
+  for (const n of names) {
+    const mem = fleet.groups[n].map(u => byUid[u]).filter(Boolean), cnt = {};
+    mem.forEach(d => cnt[d.phase] = (cnt[d.phase] || 0) + 1);
+    const row = document.createElement('div'); row.className = 'g';
+    row.innerHTML = `<b class="grow"><i class="gdot" style="background:${gcol(n)}"></i>${esc(n)} <span class="hint">(${mem.length})</span></b>
+      <button data-a="sel" title="Выделить дроны группы">Выделить</button><button data-a="fol" title="Камера и телеметрия за группой">📍</button>
+      <button data-a="st" title="Статус группы в чат">Статус</button><button data-a="add" title="Добавить выделенные дроны в группу">+ выделенные</button><button data-a="rem" title="Убрать выделенные дроны из группы">− выделенные</button><button data-a="ren">✎</button><button data-a="del">✕</button>
+      <div class="gs">${Object.entries(cnt).map(([k, v]) => `${PH[k] || k}: ${v}`).join('; ') || '—'}</div>
+      <div class="gs">${mem.map(d => `<span class="chip" title="Убрать ${esc(d.name)} из группы">${d.slot}${d.name !== 'Дрон ' + d.slot ? ' '+esc(d.name) : ''} <a data-rm="${d.uid}" style="cursor:pointer;color:var(--fail)">✕</a></span>`).join('') || 'группа пуста: выделите дроны и нажмите «+ выделенные»'}</div>`;
+    row.querySelectorAll('[data-rm]').forEach(a => a.onclick = async () => { await api('/api/group', {name:n, remove:[a.dataset.rm]}); refresh(); });
+    row.querySelector('[data-a=rem]').onclick = async () => { if (!sel.size) return alert('Выделите дроны в списке.'); await api('/api/group', {name:n, remove:[...sel]}); refresh(); };
+    row.querySelector('[data-a=sel]').onclick = () => { sel = new Set(fleet.groups[n]); renderAll(); };
+    row.querySelector('[data-a=fol]').onclick = () => { sel = new Set(fleet.groups[n]); cur = fleet.groups[n][0]; renderAll(); setFollow([...sel]); };
+    row.querySelector('[data-a=st]').onclick = () => say(`статус группы ${n}`);
+    row.querySelector('[data-a=add]').onclick = async () => { await api('/api/group', {name:n, add:[...sel]}); refresh(); };
+    row.querySelector('[data-a=ren]').onclick = () => { const t = prompt('Новое название группы', n); if (t && t !== n) say(`переименуй группу ${n} в ${t}`); };
+    row.querySelector('[data-a=del]').onclick = async () => { if (confirm(`Удалить группу «${n}»? Дроны останутся во флоте.`)) { await api('/api/group', {name:n, delete:true}); refresh(); } };
+    el.appendChild(row);
+  }
+}
+function renderAll() { renderGrid(); renderDetail(); renderGroups(); }
+async function refresh() {
+  const f = await api('/api/fleet'); if (f.error) return;
+  fleet = f; features = f.features || {};
+  setChats(f.chats);
+  $('#mic').title = features.asr ? 'Голос: распознавание Whisper на сервере (GPU)' : 'Голос: распознавание браузера';
+  $('#llmflag').textContent = features.llm ? '· понимает свободную речь (LLM)' : '· только команды-шаблоны';
+  renderAll();
+}
+
+$('#search').oninput = renderGrid;
+$('#selAll').onclick = () => { sel = new Set(fleet.drones.filter(d => matches(d, $('#search').value.trim())).map(d => d.uid)); renderAll(); };
+$('#selNone').onclick = () => { sel.clear(); renderAll(); };
+$('#gcreate').onclick = async () => {
+  const name = $('#gname').value.trim();
+  if (!name || !sel.size) return alert('Введите название и выделите дроны.');
+  await api('/api/group', {name, add:[...sel]}); $('#gname').value = ''; refresh();
+};
+
+/* ---------- чаты ---------- */
+let features = {}, chats = [], activeChat = localStorage.getItem('fleetChat') || '', lastMsg = 0, quiet = true;
+const seen = JSON.parse(localStorage.getItem('fleetSeen') || '{}');
+const micInfo = t => $('#micinfo').textContent = t;
+
+function renderTabs() {
+  const el = $('#tabs'); el.innerHTML = '';
+  for (const c of chats) {
+    const b = document.createElement('button');
+    const unread = c.id !== activeChat && c.n > (seen[c.id] || 0);
+    b.className = 'tab' + (c.id === activeChat ? ' on' : '');
+    b.innerHTML = esc(c.title) + (unread ? ' <i class="dot"></i>' : '') + (c.plan ? ' ⏳' : '');
+    b.title = (c.last || 'пустой чат') + '\n(двойной клик — переименовать)';
+    b.onclick = () => openChat(c.id);
+    b.ondblclick = async () => { const t = prompt('Название чата', c.title); if (t) { await api('/api/chats', {op: 'rename', id: c.id, title: t}); refresh(); } };
+    el.appendChild(b);
+  }
+}
+async function setChats(list) {
+  if (!Array.isArray(list) || !list.length) return;
+  chats = list;
+  if (!chats.some(c => c.id === activeChat)) return openChat(chats[chats.length - 1].id);
+  renderTabs(); syncPlanButtons();
+}
+async function openChat(id) {
+  activeChat = id; localStorage.setItem('fleetChat', id);
+  $('#msgs').innerHTML = ''; lastMsg = 0; quiet = true;
+  await pollMsgs(); renderTabs(); pollAir();
+}
+$('#newChat').onclick = async () => { const r = await api('/api/chats', {op: 'new'}); if (r.error) return; chats = r.chats; await openChat(r.chat); };
+$('#delChat').onclick = async () => {
+  const c = chats.find(x => x.id === activeChat);
+  if (!confirm(`Удалить чат «${c ? c.title : ''}»?` + (c && c.plan ? ' План, ждущий подтверждения, будет отменён.' : ''))) return;
+  const r = await api('/api/chats', {op: 'delete', id: activeChat});
+  if (r.error) return alert(r.error);
+  chats = r.chats; await openChat(r.chat);
+};
+
+/* ---------- диалог ---------- */
+function addMsg(m, live) {
+  const d = document.createElement('div');
+  d.className = 'm ' + m.role; d.textContent = m.text;
+  if (m.plan) d.dataset.plan = '1';
+  $('#msgs').appendChild(d); $('#msgs').scrollTop = 1e9;
+  if (live && m.action) applyAction(m.action);
+  if (live && m.role === 'assistant' && $('#tts').checked) speak(spoken(m));
+}
+function syncPlanButtons() {  // кнопки подтверждения только у последнего плана чата и только пока он ждёт ответа
+  document.querySelectorAll('.planbtns').forEach(x => x.remove());
+  const c = chats.find(x => x.id === activeChat);
+  if (!c || !c.plan) return;
+  const last = [...document.querySelectorAll('#msgs .m[data-plan="1"]')].pop();
+  if (!last) return;
+  const b = document.createElement('div'); b.className = 'planbtns';
+  b.innerHTML = '<button>✔ Подтвердить вылет</button><button>✖ Отмена</button>';
+  b.children[0].onclick = () => say('подтверждаю'); b.children[1].onclick = () => say('отмена');
+  last.appendChild(b);
+}
+function applyAction(a) {  // команды интерфейсу, которые приходят из диалога (голос: «следи за дроном 5», «3D вид»)
+  if (a.type === 'follow') { sel = new Set(a.uids); cur = a.uids[0]; renderAll(); setFollow(a.uids); }
+  else if (a.type === 'view') { if (a.mode === 'overview') setFollow([]); else setView(a.mode); }
+}
+function spoken(m) {
+  if (m.speak) return m.speak;
+  const t = m.text.replace(/[✔✘•→≈]/g, ' ').replace(/\s+/g, ' ').trim();
+  const cut = t.slice(0, 230), k = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return t.length <= 230 ? t : (k > 60 ? cut.slice(0, k + 1) : cut);
+}
+let ttsBusy = false, ruVoice = null;
+function speak(text) {
+  if (!window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'ru-RU'; u.rate = 1.05;
+  ruVoice = ruVoice || speechSynthesis.getVoices().find(v => v.lang.startsWith('ru'));
+  if (ruVoice) u.voice = ruVoice;
+  ttsBusy = true;
+  u.onend = u.onerror = () => setTimeout(() => { if (!speechSynthesis.speaking) { ttsBusy = false; Mic.armedUntil = Date.now() + 15000; } }, 400);
+  speechSynthesis.speak(u);
+}
+async function say(text) {
+  text = text.trim(); if (!text) return;
+  $('#say').value = '';
+  if (window.speechSynthesis) { speechSynthesis.cancel(); ttsBusy = false; }
+  const r = await api('/api/say', {text, selection: [...sel], chat: activeChat});
+  if (r.error) { addMsg({role: 'assistant', text: 'Ошибка: ' + r.error}, false); return; }
+  if (r.chat && r.chat !== activeChat) await openChat(r.chat);
+  Mic.armedUntil = Date.now() + 15000;
+  await pollMsgs(); refresh();
+}
+async function pollMsgs() {
+  if (!activeChat) return;
+  const id = activeChat, ms = await api('/api/messages?chat=' + id + '&after=' + lastMsg);
+  if (id !== activeChat) return;
+  if (ms.error) { const l = await api('/api/chats'); if (Array.isArray(l) && l.length) { chats = l; await openChat(l[l.length - 1].id); } return; }
+  for (const m of ms) { addMsg(m, !quiet); lastMsg = Math.max(lastMsg, m.id); }
+  seen[id] = lastMsg; localStorage.setItem('fleetSeen', JSON.stringify(seen));
+  quiet = false;
+  if (ms.length) refresh();
+}
+$('#send').onclick = () => say($('#say').value);
+$('#say').onkeydown = e => { if (e.key === 'Enter') say($('#say').value); };
+document.querySelectorAll('.ex').forEach(e => e.onclick = () => say(e.textContent));
+
+/* ---------- голос ----------
+   Микрофон -> PCM в браузере (с запасом перед началом фразы) -> WAV 16 кГц -> Whisper на сервере -> команда.
+   «Голосовой режим»: микрофон слушает постоянно, фразы режутся по паузам, команды принимаются после слова «Борт»
+   (и ещё 15 секунд диалога после ответа, чтобы можно было сказать просто «подтверждаю»). Пока говорит система,
+   микрофон не слушает: иначе она услышит сама себя. */
+const KW = /^\s*(?:борт|борда|борду|борд|порт)\b[\s,.:!-]*/i;
+const Mic = {
+  on: false, mode: null, ctx: null, stream: null, proc: null, sr: 48000, ring: [], chunks: [], speaking: false, loud: 0,
+  quietN: 0, spokeN: 0, floor: 0.004, busy: false, armedUntil: 0,
+  async open() {
+    if (this.stream) return true;
+    try { this.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, channelCount: 1}}); }
+    catch (e) { micInfo('нет доступа к микрофону: разрешите его в браузере (нужен HTTPS)'); return false; }
+    this.ctx = new AudioContext(); await this.ctx.resume(); this.sr = this.ctx.sampleRate;
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.proc = this.ctx.createScriptProcessor(4096, 1, 1);
+    this.proc.onaudioprocess = e => this.block(e.inputBuffer.getChannelData(0));
+    src.connect(this.proc); this.proc.connect(this.ctx.destination);  // выход тихий: мы в него ничего не пишем
+    return true;
+  },
+  close() {
+    if (this.proc) { this.proc.disconnect(); this.proc.onaudioprocess = null; }
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    if (this.ctx) this.ctx.close();
+    this.proc = this.stream = this.ctx = null; this.reset(); this.mode = null; this.on = false;
+    $('#mic').classList.remove('rec'); $('#hf').classList.remove('on', 'hear', 'proc'); $('#lvl i').style.width = '0';
+  },
+  reset() { this.ring = []; this.chunks = []; this.speaking = false; this.loud = this.quietN = this.spokeN = 0; },
+  block(buf) {
+    let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+    const rms = Math.sqrt(s / buf.length), sec = buf.length / this.sr;
+    $('#lvl i').style.width = Math.min(100, rms * 600) + '%';
+    if (this.busy || ttsBusy) { this.reset(); return; }
+    const copy = new Float32Array(buf), thr = Math.max(0.012, this.floor * 3.5);
+    if (!this.speaking) {
+      if (rms < thr) this.floor = this.floor * 0.95 + rms * 0.05;  // подстройка под шум в помещении
+      this.ring.push(copy); if (this.ring.length > 5) this.ring.shift();
+      this.loud = rms > thr ? this.loud + 1 : 0;
+      if (this.loud >= 2) { this.speaking = true; this.chunks = this.ring.slice(); this.quietN = 0; this.spokeN = 0; $('#hf').classList.add('hear'); micInfo('слышу речь…'); }
+      return;
+    }
+    this.chunks.push(copy);
+    if (rms > thr) { this.quietN = 0; this.spokeN++; } else this.quietN++;
+    if (this.quietN * sec >= 1.2 || this.chunks.length * sec > 18) this.finish();
+  },
+  async finish() {
+    const chunks = this.chunks, ok = this.spokeN >= 5;
+    this.reset(); $('#hf').classList.remove('hear');
+    if (!ok) { micInfo(this.mode === 'ptt' ? 'речи не слышно, попробуйте ещё раз' : 'слушаю…'); if (this.mode === 'ptt') this.close(); return; }
+    this.busy = true; $('#hf').classList.add('proc'); micInfo('распознаю…');
+    const wav = toWav(chunks, this.sr), mode = this.mode;
+    if (mode === 'ptt') this.close();
+    try { await heard(wav, mode); } finally { this.busy = false; $('#hf').classList.remove('proc'); if (this.on) micInfo('слушаю… скажи «Борт, …»'); }
+  },
+};
+function toWav(chunks, sr) {  // PCM 16 бит, 16 кГц, моно
+  let n = 0; for (const c of chunks) n += c.length;
+  const all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = sr / 16000, m = Math.floor(n / ratio), pcm = new Int16Array(m);
+  for (let i = 0; i < m; i++) {
+    const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio)); let v = 0;
+    for (let j = a; j < b && j < n; j++) v += all[j];
+    pcm[i] = Math.max(-1, Math.min(1, v / (b - a))) * 32767;
+  }
+  const h = new DataView(new ArrayBuffer(44)), w = (p, s) => [...s].forEach((c, i) => h.setUint8(p + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); h.setUint32(4, 36 + m * 2, true); w(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, 16000, true); h.setUint32(28, 32000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, m * 2, true);
+  return new Blob([h, pcm], {type: 'audio/wav'});
+}
+function vocabHint() {  // слова, которые Whisper должен узнавать: названия групп и имена дронов
+  const names = (fleet.drones || []).filter(d => d.name !== 'Дрон ' + d.slot).map(d => d.name);
+  return [...Object.keys(fleet.groups || {}), ...names].slice(0, 40).join(', ');
+}
+async function heard(wav, mode) {  // распознать и выполнить
+  let j;
+  try {
+    const r = await fetch('/api/transcribe?hint=' + encodeURIComponent(vocabHint()), {method: 'POST', body: wav});
+    if (r.status === 401) return location.reload();
+    j = await r.json();
+  } catch (e) { return micInfo('нет связи с сервером'); }
+  if (j.error) return micInfo('ошибка распознавания: ' + j.error);
+  let text = (j.text || '').trim();
+  if (!text) return micInfo('не разобрала слова, повторите');
+  if (mode === 'hf') {
+    if (/^(?:стоп|хватит|замолчи|тихо)[.!\s]*$/i.test(text)) { speechSynthesis.cancel(); ttsBusy = false; return micInfo('замолчала'); }
+    const armed = Date.now() < Mic.armedUntil, m = text.match(KW);
+    if (m) text = text.slice(m[0].length).trim();
+    else if ($('#kw').checked && !armed) return micInfo(`услышала без слова «Борт»: «${text}» — не выполняю`);
+    if (!text) { Mic.armedUntil = Date.now() + 10000; $('#tts').checked && speak('Слушаю.'); return micInfo('слушаю команду…'); }
+  }
+  micInfo(`услышала: «${text}» (${j.seconds} с)`);
+  await say(text);
+}
+$('#mic').onclick = async () => {
+  if (Mic.on && Mic.mode === 'ptt') return Mic.close();
+  if (Mic.on) return micInfo('сейчас включён голосовой режим: говорите «Борт, …»');
+  if (features.asr) {
+    if (!await Mic.open()) return;
+    Mic.mode = 'ptt'; Mic.on = true; $('#mic').classList.add('rec'); micInfo('слушаю… (остановится сама после паузы)'); return;
+  }
+  if (sr) { try { sr.start(); } catch (e) {} return; }
+  micInfo('Голосовой ввод: нужен Chrome/Edge либо сервис Whisper');
+};
+$('#hf').onclick = async () => {
+  if (Mic.on && Mic.mode === 'hf') { Mic.close(); return micInfo('голосовой режим выключен'); }
+  if (!features.asr) return alert('Голосовой режим работает через Whisper на сервере, а он сейчас недоступен.');
+  if (Mic.on) Mic.close();
+  if (!await Mic.open()) return;
+  Mic.mode = 'hf'; Mic.on = true; $('#hf').classList.add('on'); $('#tts').checked = true;
+  micInfo($('#kw').checked ? 'слушаю… скажи «Борт, …»' : 'слушаю…');
+  speak('Голосовой режим включён.');
+};
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let sr = null;
+if (SR) {  // запасной вариант без Whisper: распознавание браузера
+  sr = new SR(); sr.lang = 'ru-RU'; sr.interimResults = false;
+  sr.onstart = () => { $('#mic').classList.add('rec'); micInfo('слушаю…'); };
+  sr.onend = () => $('#mic').classList.remove('rec');
+  sr.onerror = e => micInfo('ошибка микрофона: ' + e.error);
+  sr.onresult = e => { const t = e.results[0][0].transcript; micInfo('услышала: «' + t + '»'); say(t); };
+}
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { ruVoice = speechSynthesis.getVoices().find(v => v.lang.startsWith('ru')) || null; };
+/* ---------- воспроизведение полёта ---------- */
+let R = null, k = 0, playing = true, tick = null;
+async function openReplay(job, title) {
+  R = await api('/api/result?job=' + encodeURIComponent(job));
+  if (R.error) return alert(R.error);
+  $('#mtitle').textContent = title + ' — ' + (OUT[R.outcome] || R.outcome) + ': ' + R.reason;
+  $('#modal').style.display = 'flex'; k = 0; playing = true; $('#mplay').textContent = '⏸';
+  clearInterval(tick); tick = setInterval(step, 50); draw();
+}
+function step() {
+  if (!R || !playing) return;
+  const n = R.log.t.length - 1, dt = R.log.t[1] - R.log.t[0];
+  k = Math.min(n, k + parseFloat($('#mspeed').value) * 0.05 / dt);
+  if (k >= n) { playing = false; $('#mplay').textContent = '▶'; }
+  draw();
+}
+$('#mplay').onclick = () => { playing = !playing; if (playing && k >= R.log.t.length - 1) k = 0; $('#mplay').textContent = playing ? '⏸' : '▶'; };
+$('#mslide').oninput = e => { if (R) { k = e.target.value / 1000 * (R.log.t.length - 1); draw(); } };
+$('#mclose').onclick = () => { $('#modal').style.display = 'none'; clearInterval(tick); R = null; };
+function draw() {
+  if (!R) return;
+  const cv = $('#cv'), c = cv.getContext('2d'), W = cv.width;
+  const [x0, y0] = R.bounds_min, [x1, y1] = R.bounds_max, s = W / Math.max(x1 - x0, y1 - y0);
+  const X = x => (x - x0) * s, Y = y => W - (y - y0) * s;
+  c.clearRect(0, 0, W, W);
+  c.strokeStyle = '#1b2430'; c.lineWidth = 1;
+  for (let g = Math.ceil(x0 / 100) * 100; g < x1; g += 100) { c.beginPath(); c.moveTo(X(g), 0); c.lineTo(X(g), W); c.stroke(); c.beginPath(); c.moveTo(0, Y(g)); c.lineTo(W, Y(g)); c.stroke(); }
+  if (R.gnss_zone) { const [zx, zy, zr] = R.gnss_zone; c.fillStyle = 'rgba(214,80,74,.13)'; c.strokeStyle = 'rgba(214,80,74,.6)'; c.beginPath(); c.arc(X(zx), Y(zy), zr * s, 0, 7); c.fill(); c.stroke(); }
+  const hmax = Math.max(1, ...R.buildings.map(b => b[4]));
+  for (const b of R.buildings) { c.fillStyle = `hsl(215,18%,${22 + 30 * b[4] / hmax}%)`; c.fillRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * s, (b[3] - b[1]) * s); }
+  if (R.global_path.length) { c.strokeStyle = '#4da3ff66'; c.setLineDash([5, 5]); c.beginPath(); R.global_path.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke(); c.setLineDash([]); }
+  const i = Math.floor(k), L = R.log;
+  const trail = (key, col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); for (let j = 0; j <= i; j++) { const p = L[key][j]; j ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])); } c.stroke(); };
+  trail('p_est', '#a97bff99', 1.5); trail('p', '#ffd23f', 2.5);
+  c.fillStyle = '#2faa6a'; c.beginPath(); c.arc(X(R.A[0]), Y(R.A[1]), 6, 0, 7); c.fill(); c.fillStyle = '#fff'; c.fillText('A', X(R.A[0]) + 9, Y(R.A[1]) + 4);
+  c.fillStyle = '#d6504a'; c.beginPath(); c.arc(X(R.B[0]), Y(R.B[1]), 6, 0, 7); c.fill(); c.fillStyle = '#fff'; c.fillText('B', X(R.B[0]) + 9, Y(R.B[1]) + 4);
+  const p = L.p[i]; c.fillStyle = '#fff'; c.beginPath(); c.arc(X(p[0]), Y(p[1]), 5, 0, 7); c.fill();
+  const e = L.p_est[i], err = Math.hypot(e[0] - p[0], e[1] - p[1]);
+  $('#minfo').textContent = `t = ${L.t[i].toFixed(1)} с · режим ${L.mode[i]} · высота ${p[2].toFixed(0)} м · скорость ${L.v[i].toFixed(1)} м/с · GNSS ${L.gnss[i] ? 'есть' : 'нет'} · ошибка навигации ${err.toFixed(1)} м` +
+    ` · полёт ${R.flight_time.toFixed(0)} с`;
+  $('#mslide').value = Math.round(k / (L.t.length - 1) * 1000);
+}
+
+/* ---------- воздушная обстановка: все полёты на общей шкале времени сервера ---------- */
+let scene = null, flights = {}, clockOff = 0, preview = null, following = [], viewMode = '2d', camBox = null, teleData = [];
+const MCOL = ['#ffd23f', '#4dd2ff', '#ff8c42', '#9be564', '#d78bff', '#ff6b9d', '#7fffd4', '#ffa07a'];
+const PCOL = ['#7fe3ff', '#ffb86b', '#b6f26a', '#e0a8ff', '#ff8fb5'];  // цвета маршрутов в плане: по миссии плана
+const mcol = m => MCOL[(parseInt(String(m).slice(1)) || 0) % MCOL.length];
+const nowS = () => Date.now() / 1000 + clockOff;
+const PH = {idle:'на площадке', computing:'в расчёте', waiting:'ждёт вылета', airborne:'в воздухе', landed:'на земле', lost:'потерян'};
+
+async function pollAir() {
+  const known = Object.values(flights).filter(f => f.track).map(f => f.id).join(',');
+  const r = await api('/api/airspace?known=' + encodeURIComponent(known) + '&chat=' + encodeURIComponent(activeChat) + (scene ? '' : '&scene=1'));
+  if (r.error) return;
+  clockOff = r.now - Date.now() / 1000;
+  if (r.scene) scene = r.scene;
+  preview = r.preview;
+  const nf = {};
+  for (const f of r.flights) nf[f.id] = f.track ? f : Object.assign(flights[f.id] || {}, f);
+  flights = nf;
+}
+function fpos(f, t) {  // положение дрона в момент t (с часов сервера)
+  const tr = f.track, s = t - f.t0;
+  if (s <= 0) return tr[0];
+  if (s >= f.dur) return tr[tr.length - 1];
+  let lo = 0, hi = tr.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m][0] <= s) lo = m; else hi = m; }
+  const a = tr[lo], b = tr[hi], u = (s - a[0]) / Math.max(b[0] - a[0], 1e-6);
+  return [s, a[1] + u * (b[1] - a[1]), a[2] + u * (b[2] - a[2]), a[3] + u * (b[3] - a[3])];
+}
+function latestFlight(uid) {
+  let best = null;
+  for (const f of Object.values(flights)) if (f.uid === uid && f.track && (!best || f.t0 > best.t0)) best = f;
+  return best;
+}
+function dronePos(uid, now) {
+  const f = latestFlight(uid);
+  if (f && now >= f.t0 - 20) { const p = fpos(f, now); return [p[1], p[2], p[3]]; }
+  const d = fleet.drones.find(x => x.uid === uid);
+  return d ? [d.pos[0], d.pos[1], 0] : null;
+}
+
+/* ----- вид и слежение ----- */
+function setView(mode) {
+  viewMode = mode;
+  $('#air').style.display = mode === '2d' ? 'block' : 'none';
+  $('#v3d').style.display = mode === '3d' ? 'block' : 'none';
+  $('#b2d').classList.toggle('on', mode === '2d'); $('#b3d').classList.toggle('on', mode === '3d');
+  if (mode === '3d' && window.View3D) { View3D.init(); View3D.resize(); }
+}
+function setFollow(uids) {
+  following = uids.slice();
+  $('#followBtn').classList.toggle('on', following.length > 0);
+  if (window.View3D) View3D.setFollow(following);
+  pollTele();
+}
+$('#b2d').onclick = () => setView('2d'); $('#b3d').onclick = () => setView('3d');
+$('#followBtn').onclick = () => { const u = sel.size ? [...sel] : (cur ? [cur] : []); if (u.length) { setFollow(u); } else alert('Выделите дрон в списке или на карте.'); };
+$('#overBtn').onclick = () => setFollow([]);
+
+/* ----- телеметрия (сервер, раз в секунду) ----- */
+async function pollTele() {
+  const uids = (following.length ? following : [...sel]).slice(0, 4);
+  if (!uids.length) { teleData = []; return renderTele(); }
+  const r = await api('/api/telemetry?' + uids.map(u => 'uid=' + u).join('&'));
+  teleData = r.drones || []; renderTele();
+}
+function renderTele() {
+  const el = $('#tele');
+  if (!teleData.length) { el.innerHTML = '<div class="hint">Телеметрия: выделите дрон или нажмите «Следить» (по запросу «статус дрона N» те же данные приходят в чат).</div>'; return; }
+  el.innerHTML = teleData.map(t => {
+    const air = t.phase === 'airborne', has = t.mode !== undefined;
+    const bat = Math.max(0, Math.min(100, t.battery));
+    return `<div class="tcard"><div class="row"><b class="grow">${esc(t.name)} · №${t.slot}</b><span class="ph ph-${t.phase}">${PH[t.phase]}${t.mission ? ' ' + t.mission : ''}</span></div>
+      <div class="tgrid"><span>X</span><b>${t.x.toFixed(1)} м</b><span>Y</span><b>${t.y.toFixed(1)} м</b><span>Высота</span><b>${t.z.toFixed(1)} м</b>
+      ${has && air ? `<span>Скорость</span><b>${(t.speed || 0).toFixed(1)} м/с</b><span>Курс</span><b>${t.heading != null ? t.heading.toFixed(0) + '°' : '—'}</b><span>Режим</span><b>${esc(t.mode)}</b>
+      <span>GNSS</span><b class="${t.gnss ? 'g-ok' : 'g-bad'}">${t.gnss ? 'есть' : 'НЕТ'}</b><span>Ошибка нав.</span><b>${(t.nav_err || 0).toFixed(1)} м</b><span>Ветер</span><b>${(t.wind || 0).toFixed(1)} м/с</b>
+      <span>До точки B</span><b>${t.dist_to_goal.toFixed(0)} м</b><span>Осталось</span><b>${t.eta.toFixed(0)} с</b><span></span><b></b>` : ''}
+      ${t.phase === 'waiting' ? `<span>Вылет через</span><b>${(t.starts_in || 0).toFixed(0)} с</b>` : ''}</div>
+      <div class="bat"><i style="width:${bat}%;background:${bat < 25 ? 'var(--fail)' : bat < 50 ? 'var(--busy)' : 'var(--ok)'}"></i><span>заряд ${bat.toFixed(0)}%</span></div></div>`;
+  }).join('');
+}
+
+/* ----- 2D карта ----- */
+function targetBox() {
+  const [x0, y0] = scene.bounds_min, [x1, y1] = scene.bounds_max;
+  const full = {cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, span: Math.max(x1 - x0, y1 - y0)};
+  if (!following.length) return full;
+  const ps = following.map(u => dronePos(u, nowS())).filter(Boolean);
+  if (!ps.length) return full;
+  const xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
+  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+  return {cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, span: Math.max(170, Math.max(w, h) * 1.7)};
+}
+let proj = null;
+function drawAir() {
+  if (viewMode !== '2d') return;
+  const cv = $('#air'), c = cv.getContext('2d'), W = cv.width;
+  c.clearRect(0, 0, W, W);
+  if (!scene) return;
+  const now = nowS(), tb = targetBox();
+  camBox = camBox ? {cx: camBox.cx + (tb.cx - camBox.cx) * .12, cy: camBox.cy + (tb.cy - camBox.cy) * .12, span: camBox.span + (tb.span - camBox.span) * .12} : tb;
+  const s = W / camBox.span, ox = camBox.cx - camBox.span / 2, oy = camBox.cy - camBox.span / 2;
+  const X = x => (x - ox) * s, Y = y => W - (y - oy) * s;
+  proj = {X, Y, s, ox, oy, W};
+  c.strokeStyle = '#1b2430'; c.lineWidth = 1;
+  const step = camBox.span > 400 ? 100 : 25;
+  for (let g = Math.ceil(ox / step) * step; g < ox + camBox.span; g += step) { c.beginPath(); c.moveTo(X(g), 0); c.lineTo(X(g), W); c.stroke(); }
+  for (let g = Math.ceil(oy / step) * step; g < oy + camBox.span; g += step) { c.beginPath(); c.moveTo(0, Y(g)); c.lineTo(W, Y(g)); c.stroke(); }
+  if (scene.zone) { const [zx, zy, zr] = scene.zone; c.fillStyle = 'rgba(214,80,74,.13)'; c.strokeStyle = 'rgba(214,80,74,.6)'; c.setLineDash([6, 4]);
+    c.beginPath(); c.arc(X(zx), Y(zy), zr * s, 0, 7); c.fill(); c.stroke(); c.setLineDash([]); c.fillStyle = 'rgba(214,80,74,.85)'; c.font = '14px system-ui'; c.fillText('зона помех GNSS', X(zx) - 50, Y(zy)); }
+  const hmax = Math.max(1, ...scene.buildings.map(b => b[4]));
+  for (const b of scene.buildings) { c.fillStyle = `hsl(215,18%,${20 + 28 * b[4] / hmax}%)`; c.fillRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * s, (b[3] - b[1]) * s); }
+  c.fillStyle = '#4a5a70';
+  for (const d of fleet.drones) c.fillRect(X(d.home[0]) - 1.5, Y(d.home[1]) - 1.5, 3, 3);
+  // маршрут из плана, ожидающего подтверждения: A -> B
+  if (preview) {
+    for (const r of preview.routes) {
+      c.strokeStyle = PCOL[(r.part || 0) % PCOL.length]; c.lineWidth = 2; c.setLineDash([9, 6]); c.beginPath();
+      r.route.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke(); c.setLineDash([]);
+      const a = r.route[0], b = r.route[r.route.length - 1];
+      c.fillStyle = '#2faa6a'; c.beginPath(); c.arc(X(a[0]), Y(a[1]), 5, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.font = '12px system-ui'; c.fillText('A' + r.slot, X(a[0]) + 7, Y(a[1]) - 5);
+      c.fillStyle = '#d6504a'; c.beginPath(); c.arc(X(b[0]), Y(b[1]), 5, 0, 7); c.fill();
+    }
+    for (const g of (preview.goals || [preview.goal])) if (g) { c.fillStyle = '#fff'; c.font = 'bold 15px system-ui'; c.fillText('B', X(g[0]) + 9, Y(g[1]) - 8); }
+    c.fillStyle = '#7fe3ff'; c.font = '13px system-ui'; c.fillText('план ждёт подтверждения', 12, 22);
+  }
+  const slot = {}; fleet.drones.forEach(d => slot[d.uid] = d.slot);
+  const hits = []; const active = new Set();
+  for (const f of Object.values(flights)) {
+    if (!f.track) continue;
+    const p = fpos(f, now), col = mcol(f.mission), st = now - f.t0;
+    const airborne = st >= 0 && st < f.dur, ended = st >= f.dur, fol = following.includes(f.uid);
+    if (f.route && !ended) {  // плановый маршрут: тонкая пунктирная линия
+      c.strokeStyle = col + '55'; c.lineWidth = 1; c.setLineDash([4, 5]); c.beginPath();
+      f.route.forEach((q, i) => i ? c.lineTo(X(q[0]), Y(q[1])) : c.moveTo(X(q[0]), Y(q[1]))); c.stroke(); c.setLineDash([]);
+    }
+    if (st >= 0) {
+      c.strokeStyle = col + (ended ? '55' : 'cc'); c.lineWidth = fol ? 2.6 : 1.6; c.beginPath();
+      let first = true;
+      for (const q of f.track) { if (q[0] > st) break; first ? c.moveTo(X(q[1]), Y(q[2])) : c.lineTo(X(q[1]), Y(q[2])); first = false; }
+      c.lineTo(X(p[1]), Y(p[2])); c.stroke();
+    }
+    if (ended && now - (f.t0 + f.dur) > 240) continue;
+    if (airborne) active.add(f.mission);
+    const px = X(p[1]), py = Y(p[2]);
+    if (ended && f.outcome === 'crash') { c.strokeStyle = '#ff4d4d'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(px - 6, py - 6); c.lineTo(px + 6, py + 6); c.moveTo(px + 6, py - 6); c.lineTo(px - 6, py + 6); c.stroke(); }
+    else { c.fillStyle = ended ? col + '99' : col; c.beginPath(); c.arc(px, py, airborne ? (fol ? 7 : 5) : 3.5, 0, 7); c.fill();
+           if (airborne) { c.strokeStyle = '#fff'; c.lineWidth = fol ? 2 : 1; c.stroke(); } }
+    if (fol) { c.strokeStyle = '#fff'; c.lineWidth = 1; c.beginPath(); c.arc(px, py, 13, 0, 7); c.stroke(); }
+    if (airborne || fol || (st < 0 && st > -20)) { c.fillStyle = '#fff'; c.font = '12px system-ui'; c.fillText(slot[f.uid] || '?', px + 8, py - 8 - (airborne ? p[3] / 20 : 0)); }
+    if (airborne || fol) hits.push([f.uid, px, py]);
+  }
+  window._hits2d = hits;
+  const ms = {};
+  for (const f of Object.values(flights)) { const m = ms[f.mission] = ms[f.mission] || {t0: f.t0, end: f.t0 + f.dur, n: 0}; m.n++; m.end = Math.max(m.end, f.t0 + f.dur); }
+  const el = Object.entries(ms).sort((a, b) => b[1].t0 - a[1].t0).slice(0, 6).map(([k, m]) => {
+    const st = now < m.t0 ? `старт через ${Math.ceil(m.t0 - now)} с` : now < m.end ? `в воздухе, ещё ${Math.ceil(m.end - now)} с` : 'завершена';
+    return `<span style="color:${mcol(k)}">● ${k}</span> ${m.n} дрон. — ${st}`;
+  }).join(' &nbsp;·&nbsp; ');
+  $('#missions').innerHTML = el || 'Полётов пока нет. Дайте команду, например: «дрон 1 лети в точку 400 400».';
+  $('#clock').textContent = new Date(now * 1000).toLocaleTimeString('ru-RU') + ' · в воздухе миссий: ' + active.size;
+}
+$('#air').onclick = e => {  // клик по дрону на карте: выделить и показать телеметрию
+  const r = e.target.getBoundingClientRect(), k = e.target.width / r.width;
+  const x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k;
+  let best = null, bd = 18 * 18;
+  for (const [uid, px, py] of window._hits2d || []) { const d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = uid; } }
+  if (best) { sel = new Set([best]); cur = best; renderAll(); pollTele(); }
+};
+window.onPick3D = uid => { sel = new Set([uid]); cur = uid; renderAll(); pollTele(); };
+
+function tick3d() {
+  if (viewMode === '3d' && window.View3D && scene) View3D.frame({flights, now: nowS(), preview, scene, fleet});
+}
+setInterval(drawAir, 50); setInterval(tick3d, 33); setInterval(pollAir, 2000); setInterval(pollTele, 1000);
+
+setInterval(refresh, 2000); setInterval(pollMsgs, 1000);
+refresh(); pollMsgs(); pollAir(); renderTele();
+</script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.js","three/addons/controls/OrbitControls.js":"/static/vendor/OrbitControls.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ENU (x восток, y север, z вверх) -> three.js (Y вверх): (x, z, -y)
+const V = (x, y, z) => new THREE.Vector3(x, z, -y);
+const MCOL = ['#ffd23f', '#4dd2ff', '#ff8c42', '#9be564', '#d78bff', '#ff6b9d', '#7fffd4', '#ffa07a'];
+const mcol = m => MCOL[(parseInt(String(m).slice(1)) || 0) % MCOL.length];
+const DRONE_SCALE = 7;
+const PCOL3 = [0x7fe3ff, 0xffb86b, 0xb6f26a, 0xe0a8ff, 0xff8fb5];
+
+let renderer, scn, camera, controls, host, ready = false, built = false;
+const objs = new Map();            // id полёта -> {group, trail, label, hit}
+let previewGroup = null, previewKey = '', followUids = [], needSnap = false, buildGroup = null;
+const ray = new THREE.Raycaster(), pointer = new THREE.Vector2();
+
+function init() {
+  if (ready) return;
+  host = document.getElementById('v3d');
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  host.appendChild(renderer.domElement);
+  scn = new THREE.Scene();
+  scn.background = new THREE.Color(0x0d1117);
+  scn.fog = new THREE.Fog(0x0d1117, 700, 1800);
+  camera = new THREE.PerspectiveCamera(50, 1, 0.5, 5000);
+  camera.position.set(-120, 330, 330);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(325, 0, -325);
+  controls.enableDamping = true;
+  scn.add(new THREE.HemisphereLight(0xbcd3ff, 0x1a1f26, 0.9));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  sun.position.set(300, 500, 200);
+  scn.add(sun);
+  // клик по дрону
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(pointer, camera);
+    const hits = ray.intersectObjects([...objs.values()].map(o => o.hit), false);
+    if (hits.length && window.onPick3D) window.onPick3D(hits[0].object.userData.uid);
+  });
+  addEventListener('resize', resize);
+  ready = true;
+  resize();
+}
+function resize() {
+  if (!ready) return;
+  const w = host.clientWidth, h = host.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+
+function buildCity(sc, fleet) {
+  if (buildGroup) scn.remove(buildGroup);
+  buildGroup = new THREE.Group(); scn.add(buildGroup);
+  const [x0, y0] = sc.bounds_min, [x1, y1] = sc.bounds_max;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), new THREE.MeshStandardMaterial({ color: 0x141b24 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.copy(V((x0 + x1) / 2, (y0 + y1) / 2, 0)); buildGroup.add(ground);
+  const grid = new THREE.GridHelper(Math.max(x1 - x0, y1 - y0), Math.round(Math.max(x1 - x0, y1 - y0) / 50), 0x2a3646, 0x1d2733);
+  grid.position.copy(V((x0 + x1) / 2, (y0 + y1) / 2, 0.05)); buildGroup.add(grid);
+  const hmax = Math.max(1, ...sc.buildings.map(b => b[4]));
+  for (const b of sc.buildings) {
+    const w = b[2] - b[0], d = b[3] - b[1], h = b[4];
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(0.6, 0.18, 0.2 + 0.25 * h / hmax) }));
+    m.position.copy(V((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, h / 2)); buildGroup.add(m);
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0x4a5a70, transparent: true, opacity: .5 }));
+    e.position.copy(m.position); buildGroup.add(e);
+  }
+  if (sc.zone) {
+    const [zx, zy, zr] = sc.zone;
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(zr, zr, 120, 64, 1, true), new THREE.MeshBasicMaterial({ color: 0xd6504a, transparent: true, opacity: .12, side: THREE.DoubleSide, depthWrite: false }));
+    cyl.position.copy(V(zx, zy, 60)); buildGroup.add(cyl);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(zr - 1.2, zr, 64), new THREE.MeshBasicMaterial({ color: 0xd6504a, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.copy(V(zx, zy, 0.2)); buildGroup.add(ring);
+    buildGroup.add(sprite('зона помех GNSS', '#d6504a', V(zx, zy, 128), 70));
+  }
+  const pads = new THREE.InstancedMesh(new THREE.BoxGeometry(3, 0.4, 3), new THREE.MeshBasicMaterial({ color: 0x5b6b82 }), fleet.drones.length);
+  fleet.drones.forEach((d, i) => { const m = new THREE.Matrix4().setPosition(V(d.home[0], d.home[1], 0.3)); pads.setMatrixAt(i, m); });
+  buildGroup.add(pads);
+  controls.target.copy(V((x0 + x1) / 2, (y0 + y1) / 2, 0));
+  built = true;
+}
+
+function sprite(text, color, pos, w = 22) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+  const x = c.getContext('2d'); x.font = 'bold 56px system-ui'; x.fillStyle = color; x.strokeStyle = '#000'; x.lineWidth = 8;
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.strokeText(text, 128, 50); x.fillText(text, 128, 50);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+  s.position.copy(pos); s.scale.set(w, w * 96 / 256, 1); return s;
+}
+
+function droneModel(color) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0xe6edf3, metalness: .3, roughness: .5 });
+  const arm = new THREE.BoxGeometry(0.99, 0.04, 0.06);
+  for (const a of [Math.PI / 4, -Math.PI / 4]) { const m = new THREE.Mesh(arm, mat); m.rotation.y = a; g.add(m); }
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.2), new THREE.MeshStandardMaterial({ color })));
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 8), new THREE.MeshStandardMaterial({ color: 0xff7b72 }));
+  nose.rotation.z = -Math.PI / 2; nose.position.x = 0.2; g.add(nose);
+  const rotor = new THREE.CylinderGeometry(0.25, 0.25, 0.01, 20), rmat = new THREE.MeshStandardMaterial({ color: 0x8b97a6, transparent: true, opacity: .55 });
+  const d = 0.35 / Math.SQRT2;
+  for (const [x, z] of [[d, d], [-d, d], [-d, -d], [d, -d]]) { const r = new THREE.Mesh(rotor, rmat); r.position.set(x, 0.05, z); g.add(r); }
+  g.scale.setScalar(DRONE_SCALE);
+  return g;
+}
+
+function makeFlight(f, slot) {
+  const col = mcol(f.mission);
+  const group = new THREE.Group(); group.add(droneModel(new THREE.Color(col)));
+  const hit = new THREE.Mesh(new THREE.SphereGeometry(7, 8, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  hit.userData.uid = f.uid; group.add(hit);
+  scn.add(group);
+  const n = f.track.length, pos = new Float32Array(n * 3);
+  f.track.forEach((q, i) => { const v = V(q[1], q[2], q[3]); pos.set([v.x, v.y, v.z], i * 3); });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setDrawRange(0, 0);
+  const trail = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: new THREE.Color(col) })); trail.frustumCulled = false; scn.add(trail);
+  const label = sprite(String(slot), '#ffffff', new THREE.Vector3(), 20); scn.add(label);
+  let planned = null;
+  if (f.route) {
+    planned = new THREE.Line(new THREE.BufferGeometry().setFromPoints(f.route.map(p => V(p[0], p[1], p[2]))),
+                             new THREE.LineDashedMaterial({ color: new THREE.Color(col), dashSize: 6, gapSize: 5, transparent: true, opacity: .5 }));
+    planned.computeLineDistances(); scn.add(planned);
+  }
+  return { group, trail, label, hit, planned, n };
+}
+function disposeFlight(o) { for (const k of [o.group, o.trail, o.label, o.planned]) if (k) scn.remove(k); }
+
+function setPreview(pv) {
+  const key = pv ? JSON.stringify(pv.routes.map(r => [r.uid, r.route.length, r.part])) + JSON.stringify(pv.goals || pv.goal) : '';
+  if (key === previewKey) return;
+  previewKey = key;
+  if (previewGroup) { scn.remove(previewGroup); previewGroup = null; }
+  if (!pv) return;
+  previewGroup = new THREE.Group();
+  for (const r of pv.routes) {
+    const pts = r.route.map(p => V(p[0], p[1], p[2]));
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: PCOL3[(r.part || 0) % PCOL3.length], dashSize: 8, gapSize: 5 }));
+    l.computeLineDistances(); previewGroup.add(l);
+    previewGroup.add(sprite('A' + r.slot, '#2faa6a', pts[0].clone().add(new THREE.Vector3(0, 10, 0)), 18));
+    const b = r.route[r.route.length - 1];
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 70, 8), new THREE.MeshBasicMaterial({ color: 0xd6504a, transparent: true, opacity: .45 }));
+    beam.position.copy(V(b[0], b[1], 35)); previewGroup.add(beam);
+  }
+  for (const g of (pv.goals || [pv.goal])) if (g) previewGroup.add(sprite('B', '#ff6b6b', V(g[0], g[1], 78), 26));
+  scn.add(previewGroup);
+}
+
+function setFollow(uids) { followUids = uids; needSnap = uids.length > 0; }
+
+function frame(ctx) {
+  if (!ready) init();
+  if (!built) buildCity(ctx.scene, ctx.fleet);
+  const now = ctx.now, slot = {}; ctx.fleet.drones.forEach(d => slot[d.uid] = d.slot);
+  const seen = new Set(); const tgt = new THREE.Vector3(); let nT = 0, lead = null;
+  for (const f of Object.values(ctx.flights)) {
+    if (!f.track) continue;
+    const st = now - f.t0;
+    if (st < -15 || st > f.dur + 120) continue;
+    seen.add(f.id);
+    let o = objs.get(f.id);
+    if (!o) { o = makeFlight(f, slot[f.uid] || '?'); objs.set(f.id, o); }
+    const p = window.fpos(f, now), q = window.fpos(f, now + 0.5), q0 = window.fpos(f, now - 0.5);
+    o.group.position.copy(V(p[1], p[2], p[3]));
+    const dx = q[1] - q0[1], dy = q[2] - q0[2];
+    if (Math.hypot(dx, dy) > 0.05) o.group.rotation.y = Math.atan2(dy, dx);
+    o.group.children[0].children.slice(-4).forEach(r => { r.rotation.y += 0.6; });
+    o.label.position.copy(V(p[1], p[2], p[3] + 11));
+    const k = f.track.findIndex(r => r[0] > Math.max(st, 0));
+    o.trail.geometry.setDrawRange(0, st < 0 ? 0 : (k < 0 ? o.n : k));
+    o.group.visible = st > -15;
+    if (followUids.includes(f.uid) && st >= -15) { tgt.add(o.group.position); nT++; lead = lead || {o, dx, dy}; }
+  }
+  for (const [id, o] of objs) if (!seen.has(id)) { disposeFlight(o); objs.delete(id); }
+  setPreview(ctx.preview);
+  if (nT) {  // слежение: камера движется вместе с целью, орбита вокруг неё остаётся свободной
+    tgt.multiplyScalar(1 / nT);
+    if (needSnap) {
+      const ang = Math.atan2(lead.dy, lead.dx), back = new THREE.Vector3(-Math.cos(ang) * 45, 28, Math.sin(ang) * 45);
+      camera.position.copy(tgt).add(back); controls.target.copy(tgt); needSnap = false;
+    } else {
+      const d = tgt.clone().sub(controls.target);
+      camera.position.add(d); controls.target.add(d);
+    }
+  }
+  controls.update();
+  renderer.render(scn, camera);
+}
+
+window.View3D = { init, resize, frame, setFollow };
+
+</script>
+</body>
+</html>
